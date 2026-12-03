@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const NOTES_DIR = path.resolve(__dirname, "../../notes");
-
+import pg from "pg";
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const server = new McpServer({
   name: "personal-ops-agent",
   version: "1.0.0",
@@ -80,6 +81,67 @@ server.registerTool(
       return {
         isError: true,
         content: [{ type: "text", text: "Could not reach GitHub right now. Please try again." }],
+      };
+    }
+  }
+);
+server.registerTool(
+  "query_expenses",
+  {
+    description:
+      "Look up the user's expenses. Optionally filter by category and by date range (YYYY-MM-DD). Returns the total, a per-category breakdown, and the matching expenses.",
+    inputSchema: {
+      category: z.string().optional(),
+      from_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      to_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    },
+  },
+  async ({ category, from_date, to_date }) => {
+    try {
+      const conditions: string[] = [];
+      const values: string[] = [];
+      if (category) {
+        values.push(category.toLowerCase());
+        conditions.push(`LOWER(category) = $${values.length}`);
+      }
+      if (from_date) {
+        values.push(from_date);
+        conditions.push(`spent_on >= $${values.length}`);
+      }
+      if (to_date) {
+        values.push(to_date);
+        conditions.push(`spent_on <= $${values.length}`);
+      }
+      const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+
+      const { rows } = await pool.query(
+        `SELECT id, amount::float AS amount, category, note, spent_on::text AS spent_on
+         FROM expenses ${where} ORDER BY spent_on DESC LIMIT 50`,
+        values
+      );
+
+      const total = Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100;
+      const byCategory: Record<string, number> = {};
+      for (const r of rows) {
+        byCategory[r.category] = (byCategory[r.category] ?? 0) + r.amount;
+      }
+
+      return {
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify(
+              { total, count: rows.length, by_category: byCategory, expenses: rows },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    } catch {
+      return {
+        isError: true,
+        content: [{ type: "text", text: "Could not read expenses right now. Please try again." }],
       };
     }
   }
