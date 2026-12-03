@@ -42,6 +42,47 @@ server.registerTool(
     };
   }
 );
-
+server.registerTool(
+  "github_repos",
+  {
+    description:
+      "List a GitHub user's public repositories with description, language, stars and last update",
+    inputSchema: { username: z.string().min(1) },
+  },
+  async ({ username }) => {
+    try {
+      const res = await fetch(
+        `https://api.github.com/users/${encodeURIComponent(username)}/repos?sort=updated&per_page=10`,
+        {
+          headers: { "User-Agent": "personal-ops-agent" },
+          signal: AbortSignal.timeout(8000),
+        }
+      );
+      if (!res.ok) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `GitHub request failed with status ${res.status}` }],
+        };
+      }
+      const repos = (await res.json()) as any[];
+      const simplified = repos.map((r) => ({
+        name: r.name,
+        description: r.description,
+        language: r.language,
+        stars: r.stargazers_count,
+        updated: r.updated_at,
+        url: r.html_url,
+      }));
+      return {
+        content: [{ type: "text", text: JSON.stringify({ username, repos: simplified }, null, 2) }],
+      };
+    } catch {
+      return {
+        isError: true,
+        content: [{ type: "text", text: "Could not reach GitHub right now. Please try again." }],
+      };
+    }
+  }
+);
 const transport = new StdioServerTransport();
 await server.connect(transport);
