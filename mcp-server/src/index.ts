@@ -1,6 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const NOTES_DIR = path.resolve(__dirname, "../../notes");
 
 const server = new McpServer({
   name: "personal-ops-agent",
@@ -8,14 +14,33 @@ const server = new McpServer({
 });
 
 server.registerTool(
-  "add_numbers",
+  "search_notes",
   {
-    description: "Adds two numbers and returns the sum",
-    inputSchema: { a: z.number(), b: z.number() },
+    description:
+      "Search the user's markdown notes by keywords and return the best matching passages",
+    inputSchema: { query: z.string().min(1) },
   },
-  async ({ a, b }) => ({
-    content: [{ type: "text", text: String(a + b) }],
-  })
+  async ({ query }) => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const files = (await readdir(NOTES_DIR)).filter((f) => f.endsWith(".md"));
+    const results: { file: string; passage: string; score: number }[] = [];
+
+    for (const file of files) {
+      const text = await readFile(path.join(NOTES_DIR, file), "utf-8");
+      for (const passage of text.split(/\n\s*\n/)) {
+        const lower = passage.toLowerCase();
+        const score = words.filter((w) => lower.includes(w)).length;
+        if (score > 0) results.push({ file, passage: passage.trim(), score });
+      }
+    }
+
+    results.sort((a, b) => b.score - a.score);
+    const matches = results.slice(0, 3);
+
+    return {
+      content: [{ type: "text", text: JSON.stringify({ query, matches }, null, 2) }],
+    };
+  }
 );
 
 const transport = new StdioServerTransport();
