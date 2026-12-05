@@ -75,6 +75,7 @@ async function run(question: string) {
         draft.text,
         "",
         'Return the final answer as JSON. Use empty arrays for "sources" and "tools_used".',
+        'In "answer", write short plain text. For a list, put each item on its own line starting with "- ". Do not use bold or other markdown.',
       ].join("\n"),
       abortSignal: AbortSignal.timeout(30_000),
     });
